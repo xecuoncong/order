@@ -674,21 +674,25 @@
     function scheduleMenuRender() { clearTimeout(menuRenderTimer); menuRenderTimer = setTimeout(renderCategoriesAndMenu, 80); }
 
     // ===== GIỜ MỞ CỬA + ĐẶT TRƯỚC =====
-    let SHOP_HOURS = { enabled: true, openMin: 690, closeMin: 1290, preorder: true, leadMin: 30, slotMin: 15 }, SERVER_OFFSET = 0;
+    let SHOP_HOURS = { enabled: true, openMin: 690, closeMin: 1290, preorder: true, leadMin: 30, preAfterOpen: 30, nowAfterOpen: 0, slotMin: 15 }, SERVER_OFFSET = 0;
     const nowMs = () => Date.now() + SERVER_OFFSET;
     const vnInfo = ms => { const t = new Date(ms + 25200000); return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate(), min: t.getUTCHours() * 60 + t.getUTCMinutes() }; };   // giờ Việt Nam (UTC+7)
     const vnDayStart = (y, m, d) => Date.UTC(y, m - 1, d) - 25200000;
     const hhmm = min => String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
-    function shopState() {   // 'open' | 'before' (chưa mở cửa) | 'after' (đã đóng cửa)
+    // Đặt NGAY chỉ nhận từ (giờ mở cửa + nowAfterOpen phút). POS cài ở 🕒 Giờ mở cửa; 0 = nhận từ đúng giờ mở cửa
+    function nowAfterOpenMin() { const a = SHOP_HOURS.nowAfterOpen; return (a == null || isNaN(+a)) ? 0 : Math.max(0, +a); }
+    function nowFirstMin() { return SHOP_HOURS.openMin + nowAfterOpenMin(); }
+    function beforeTxt() { return vnInfo(nowMs()).min >= SHOP_HOURS.openMin ? 'Quán đã mở nhưng chưa nhận đơn đặt ngay' : 'Quán chưa mở cửa'; }
+    function shopState() {   // 'open' | 'before' (chưa mở cửa / chưa tới giờ nhận đơn đặt ngay) | 'after' (đã đóng cửa)
       const h = SHOP_HOURS; if (!h.enabled) return 'open';
       const m = vnInfo(nowMs()).min;
-      return m < h.openMin ? 'before' : (m >= h.closeMin ? 'after' : 'open');
+      return m >= h.closeMin ? 'after' : (m < nowFirstMin() ? 'before' : 'open');
     }
     function isShopOpenNow() { return shopState() === 'open'; }
     function closedMsg(st) {
       const o = hhmm(SHOP_HOURS.openMin);
       return st === 'before'
-        ? '🔴 Quán chưa mở cửa.\nKhách iu vui lòng đặt sau ' + o + ' nha!'
+        ? '🔴 ' + beforeTxt() + '.\nKhách iu vui lòng đặt sau ' + hhmm(nowFirstMin()) + ' nha!'
         : '🔴 Quán đã đóng cửa (' + o + ' – ' + hhmm(SHOP_HOURS.closeMin) + ').\nHẹn gặp khách iu lúc ' + o + ' ngày mai nha!';
     }
     let _lastShopState = null;
@@ -711,12 +715,16 @@
       const st = shopState(), range = hhmm(h.openMin) + ' – ' + hhmm(h.closeMin), canPre = !!h.preorder && preSlots().length > 0;
       b.style.display = 'block';
       if (st === 'open') { b.style.background = '#e6f6ea'; b.style.color = '#1b6b34'; b.innerText = '🟢 Quán đang mở cửa (' + range + '). Khách iu có thể đặt ngay' + (canPre ? ' hoặc đặt trước trong hôm nay.' : '.'); }
-      else { b.style.background = '#fff0f0'; b.style.color = '#c1121f'; b.innerText = st === 'before' ? ('🔴 Quán chưa mở cửa. Khách iu vui lòng đặt sau ' + hhmm(h.openMin) + (canPre ? ' hoặc chọn ĐẶT TRƯỚC trong hôm nay.' : '.')) : ('🔴 Quán đã đóng cửa. Hẹn gặp khách iu lúc ' + hhmm(h.openMin) + ' ngày mai nha!'); }
+      else { b.style.background = '#fff0f0'; b.style.color = '#c1121f'; b.innerText = st === 'before' ? ('🔴 ' + beforeTxt() + '. Khách iu vui lòng đặt sau ' + hhmm(nowFirstMin()) + (canPre ? ' hoặc chọn ĐẶT TRƯỚC trong hôm nay (giờ hẹn từ ' + hhmm(preFirstMin()) + ').' : '.')) : ('🔴 Quán đã đóng cửa. Hẹn gặp khách iu lúc ' + hhmm(h.openMin) + ' ngày mai nha!'); }
     }
-    // Đặt trước CHỈ TRONG NGÀY HÔM NAY: các khung giờ còn lại trong giờ mở cửa, cách hiện tại tối thiểu leadMin phút
+    // Giờ hẹn đặt trước sớm nhất = giờ mở cửa + preAfterOpen phút (POS cài ở 🕒 Giờ mở cửa; chưa cài thì mặc định 30 phút)
+    function preAfterOpenMin() { const a = SHOP_HOURS.preAfterOpen; return (a == null || isNaN(+a)) ? 30 : Math.max(0, +a); }
+    function preFirstMin() { return SHOP_HOURS.openMin + preAfterOpenMin(); }
+    // Đặt trước CHỈ TRONG NGÀY HÔM NAY: các khung giờ còn lại từ (giờ mở cửa + preAfterOpen) đến giờ đóng cửa, cách hiện tại tối thiểu leadMin phút
     function preSlots() {
       const h = SHOP_HOURS, step = Math.max(5, +h.slotMin || 15), lead = +h.leadMin || 0, nowMin = vnInfo(nowMs()).min, out = [];
-      for (let m = h.openMin; m < h.closeMin; m += step) { if (m >= nowMin + lead) out.push(m); }
+      const first = preFirstMin();
+      for (let m = h.openMin; m < h.closeMin; m += step) { if (m >= first && m >= nowMin + lead) out.push(m); }
       return out;
     }
     function setWhen(mode) {
@@ -742,8 +750,8 @@
       const nowR = document.getElementById('when-now'); nowR.disabled = !open; nowR.parentElement.style.opacity = open ? '' : '.45';
       document.getElementById('when-pre-row').style.display = canPre ? '' : 'none';
       document.getElementById('when-note').innerText = open
-        ? (canPre ? 'Đặt trước: chọn giờ hẹn trong hôm nay (đến ' + hhmm(h.closeMin) + '), cách hiện tại tối thiểu ' + (+h.leadMin || 0) + ' phút.' : 'Hiện đã hết khung giờ đặt trước trong hôm nay.')
-        : '🔴 Quán chưa mở cửa. Khách iu vui lòng đặt sau ' + hhmm(h.openMin) + ' hoặc chọn giờ hẹn bên dưới (chỉ nhận đặt trước trong hôm nay).';
+        ? (canPre ? 'Đặt trước: chọn giờ hẹn trong hôm nay (từ ' + hhmm(preFirstMin()) + ' đến ' + hhmm(h.closeMin) + '), cách hiện tại tối thiểu ' + (+h.leadMin || 0) + ' phút.' : 'Hiện đã hết khung giờ đặt trước trong hôm nay.')
+        : '🔴 ' + beforeTxt() + '. Khách iu vui lòng đặt sau ' + hhmm(nowFirstMin()) + ' hoặc chọn giờ hẹn bên dưới (từ ' + hhmm(preFirstMin()) + ', chỉ nhận đặt trước trong hôm nay).';
       setWhen(open ? 'now' : 'pre');
       return true;
     }
@@ -753,6 +761,7 @@
         const tv = document.getElementById('pre-time').value;
         if (tv === '') return { error: 'Vui lòng chọn giờ hẹn để đặt trước!' };
         const inf = vnInfo(nowMs()), at = vnDayStart(inf.y, inf.m, inf.d) + (+tv) * 60000;
+        if (+tv < preFirstMin() || +tv >= SHOP_HOURS.closeMin) return { error: 'Giờ hẹn đặt trước sớm nhất là ' + hhmm(preFirstMin()) + ' (sau giờ mở cửa ' + preAfterOpenMin() + ' phút). Vui lòng chọn lại giờ khác.' };
         if (at < nowMs() + (+SHOP_HOURS.leadMin || 0) * 60000 - 60000) return { error: 'Giờ hẹn đã qua hoặc quá sát, vui lòng chọn lại giờ khác.' };
         return { fields: { orderType: 'preorder', pickupAt: at, pickupLabel: hhmm(+tv) + ' · ' + String(inf.d).padStart(2, '0') + '/' + String(inf.m).padStart(2, '0') } };
       }
