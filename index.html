@@ -351,6 +351,11 @@
   .form-group input:focus,.form-group textarea:focus{border-color:var(--primary-color);}
   #qr-code-container{border-color:var(--primary-color);}
   .btn-cancel{background:#8a7260;}
+  .shipping-methods.need{outline:2px solid #c1121f;outline-offset:3px;border-radius:8px;}
+  .hist-btn{display:block;width:100%;margin:0 0 10px;padding:9px 12px;border-radius:12px;border:1px solid var(--primary-color);background:#fff;color:var(--primary-dark);font-weight:700;font-size:13px;cursor:pointer;}
+  .hist-card{border:1px solid var(--border-color);border-radius:10px;padding:10px;margin-bottom:8px;font-size:12px;line-height:1.5;background:#fffdfa;}
+  .hist-card .h-top{display:flex;justify-content:space-between;gap:8px;font-weight:700;color:var(--primary-dark);}
+  .hist-card .h-st{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:10px;background:#e8f5ee;color:#1b6e4a;font-weight:700;font-size:11px;}
   </style>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
@@ -364,6 +369,8 @@
   </header>
 
   <div class="container notes-wrap">
+
+    <button class="hist-btn" id="btn-history" onclick="openHistory()">📜 Lịch sử đơn của bạn</button>
 
     <div id="notice-banner" class="notice-banner" onclick="showNoticePopup()"></div>
 
@@ -476,9 +483,9 @@
         <div id="when-note" style="font-size:11px;color:#777;margin-top:4px;"></div>
       </div>
       <div class="form-group">
-        <label>Hình Thức Nhận Hàng & Phí Ship:</label>
-        <div class="shipping-methods">
-          <div class="ship-option selected" id="ship-pickup" onclick="selectShipping('pickup')">
+        <label>Hình Thức Nhận Hàng & Phí Ship (*) — vui lòng chọn 1 trong 3:</label>
+        <div class="shipping-methods" id="ship-group">
+          <div class="ship-option" id="ship-pickup" onclick="selectShipping('pickup')">
             <span>🚶 Khách đến lấy tại quán</span>
             <strong style="color:var(--primary-color);">Phí ship: 0đ</strong>
           </div>
@@ -526,13 +533,23 @@
     </div>
   </div>
 
+<div class="modal-overlay" id="history-modal">
+    <div class="modal-content">
+      <div class="modal-title">📜 LỊCH SỬ ĐƠN CỦA BẠN</div>
+      <div id="history-list"></div>
+      <div style="font-size:10.5px;color:#888;margin:6px 0;">Lịch sử được lưu trên chính điện thoại/trình duyệt này.</div>
+      <button class="btn-cancel" onclick="clearHistory()" style="background:#b8a99a;">🗑️ Xóa lịch sử trên máy này</button>
+      <button class="btn-cancel" onclick="closeHistory()">Đóng</button>
+    </div>
+  </div>
+
   <script>
     let db = null;
     let selectedBranch = "CN1";
     let cart = [];
     let currentCat = "";
     let selectedPaymentMethod = "QR";
-    let selectedShippingMethod = "pickup";
+    let selectedShippingMethod = null;   // bắt buộc khách tự chọn, không chọn sẵn
     
     let userPoints = 0;
     let isVIP = false;
@@ -1100,18 +1117,12 @@
     }
 
     function selectShipping(method) {
-      selectedShippingMethod = method;
-      document.getElementById('ship-pickup').classList.remove('selected');
-      document.getElementById('ship-self').classList.remove('selected');
-      document.getElementById('ship-shop').classList.remove('selected');
-
-      if (method === 'pickup') document.getElementById('ship-pickup').classList.add('selected');
-      else if (method === 'self') document.getElementById('ship-self').classList.add('selected');
-      else if (method === 'shop') document.getElementById('ship-shop').classList.add('selected');
-
-      // Khách đến lấy tại quán thì không cần địa chỉ
+      selectedShippingMethod = method || null;
+      ['pickup', 'self', 'shop'].forEach(m => { const el = document.getElementById('ship-' + m); if (el) el.classList.toggle('selected', m === method); });
+      const g = document.getElementById('ship-group'); if (g && method) g.classList.remove('need');
+      // chỉ hiện ô địa chỉ khi khách book ship hoặc quán book ship
       const ag = document.getElementById('addr-group');
-      if (ag) ag.style.display = (method === 'pickup') ? 'none' : 'block';
+      if (ag) ag.style.display = (method === 'self' || method === 'shop') ? 'block' : 'none';
     }
 
     function selectPayment(method) {
@@ -1127,7 +1138,7 @@
       if (ORDER_BLOCK) { showNoticePopup(); return; }   // quán đang nghỉ và chặn đặt món
       if (!initWhenBox()) return;
       renderCheckoutItems(); 
-      selectShipping('pickup');
+      selectShipping(null);   // mở giỏ lên là chưa chọn gì, khách phải tự chọn
       selectPayment('QR');
       document.getElementById('checkout-modal').style.display = 'flex'; 
     }
@@ -1143,6 +1154,12 @@
       const note = clean(document.getElementById('cust-note').value, 500);
       const wf = whenFields(); if (wf.error) { alert(wf.error); return; }
 
+      if (!selectedShippingMethod) {
+        const g = document.getElementById('ship-group');
+        if (g) { g.classList.add('need'); g.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        alert('Khách iu vui lòng chọn hình thức nhận hàng nha: đến lấy tại quán, khách book ship hoặc quán book ship.');
+        return;
+      }
       const needAddress = selectedShippingMethod !== 'pickup';
       if (!name || !phone || (needAddress && !address)) { 
         alert(needAddress ? "Vui lòng điền đủ Tên, SĐT và Địa chỉ giao hàng!" : "Vui lòng điền Tên và SĐT!"); 
@@ -1185,7 +1202,9 @@
 
       if (db) {
         try {
-          await db.ref('branches/' + selectedBranch + '/online_orders').push(orderData);
+          const newRef = db.ref('branches/' + selectedBranch + '/online_orders').push(orderData);
+          await newRef;
+          saveOrderToHistory(newRef.key, orderData);   // đơn đã vào hệ thống thì lưu luôn vào lịch sử trên máy khách
           alert(`🎉 ĐẶT MÓN THÀNH CÔNG!\n• Đơn hàng đã gửi về Quán.\n• Quán sẽ xác nhận khi nhận được tiền và bắt đầu làm món.`);
           cart = []; 
           updateCartBar(); 
@@ -1195,6 +1214,39 @@
         }
       }
     }
+
+    // ===== LỊCH SỬ ĐƠN (lưu trên máy khách) =====
+    const HIST_KEY = 'cuonplus_order_history_v1';
+    const DELIVERY_LBL = { pickup: '🚶 Khách đến lấy tại quán', customer_ship: '🛵 Khách book ship', shop_ship: '🚀 Quán book ship' };
+    function loadHistory() { try { const a = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+    function saveOrderToHistory(id, o) {
+      try {
+        const list = loadHistory();
+        list.unshift({ id: id || '', branch: selectedBranch, time: o.time, ts: o.timestamp, name: o.name, phone: o.phone, address: o.address || '', note: o.note || '',
+          deliveryType: o.deliveryType, total: o.total, gifts: o.gifts || [], when: o.orderType === 'preorder' ? ('Đặt trước ' + (o.pickupLabel || '')) : '',
+          items: (o.items || []).map(i => ({ name: i.name, qty: i.qty, notes: i.notes || [] })), status: 'Đã gửi về quán' });
+        localStorage.setItem(HIST_KEY, JSON.stringify(list.slice(0, 30)));
+      } catch (e) { console.warn('history', e); }
+      refreshHistoryBtn();
+    }
+    function refreshHistoryBtn() { const b = document.getElementById('btn-history'); if (b) { const n = loadHistory().length; b.textContent = '📜 Lịch sử đơn của bạn' + (n ? ' (' + n + ')' : ''); } }
+    function openHistory() {
+      const list = loadHistory(), box = document.getElementById('history-list');
+      box.innerHTML = list.length ? list.map(h => '<div class="hist-card">'
+        + '<div class="h-top"><span>' + esc(h.time || '') + '</span><span>' + fmt(h.total) + 'đ</span></div>'
+        + '<div>' + esc(DELIVERY_LBL[h.deliveryType] || '') + (h.address ? ' · ' + esc(h.address) : '') + '</div>'
+        + (h.when ? '<div>🕒 ' + esc(h.when) + '</div>' : '')
+        + '<div style="margin-top:3px;">' + (h.items || []).map(i => '• ' + esc(i.name) + ' x' + esc(i.qty) + ((i.notes || []).length ? ' <small style="color:#777;">(' + esc(i.notes.join(', ')) + ')</small>' : '')).join('<br>') + '</div>'
+        + ((h.gifts || []).length ? '<div>🎁 ' + esc(h.gifts.join(', ')) + '</div>' : '')
+        + (h.note ? '<div>📝 ' + esc(h.note) + '</div>' : '')
+        + '<span class="h-st">✔ ' + esc(h.status || 'Đã gửi về quán') + '</span>'
+        + (h.deliveryType === 'shop_ship' ? '<div style="color:#8b1f1f;">Quán sẽ gọi báo phí ship.</div>' : '')
+        + '</div>').join('') : '<p style="text-align:center;color:#777;">Chưa có đơn nào trên máy này.</p>';
+      document.getElementById('history-modal').style.display = 'flex';
+    }
+    function closeHistory() { document.getElementById('history-modal').style.display = 'none'; }
+    function clearHistory() { if (!confirm('Xóa toàn bộ lịch sử đơn trên máy này?')) return; try { localStorage.removeItem(HIST_KEY); } catch (e) {} refreshHistoryBtn(); openHistory(); }
+    refreshHistoryBtn();
 
     startLiveClock();
     initFirebase();
