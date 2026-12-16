@@ -390,7 +390,7 @@
     </div>
 
     <div class="deal-row">
-      <div class="deal">🎁 <span>Đơn từ <b>200k</b><br>tặng 1 ly trà</span></div>
+      <span id="deal-gift" style="display:contents;"></span>
       <span id="deal-dynamic" style="display:contents;"></span>
     </div>
 
@@ -462,11 +462,8 @@
       <div id="points-info-box" class="points-badge" style="display:none; margin-bottom:8px;"></div>
 
       <div id="free-drink-box" class="redeem-box" style="display:none; background:#fff8e1; border-color:#ffa000; color:#8c6d00;">
-        <strong>🎁 QUÀ TẶNG ĐƠN từ 200K:</strong> Chọn 1 ly nước miễn phí
-        <select id="free-drink-select" style="margin-top:4px; padding:4px; font-size:11px;">
-          <option value="Trà tắc tươi">Trà tắc tươi (0đ)</option>
-          <option value="Trà sương sáo">Trà sương sáo (0đ)</option>
-        </select>
+        <strong>🎁 QUÀ TẶNG KÈM:</strong>
+        <div id="gift-choices" style="margin-top:4px;"></div>
       </div>
 
       
@@ -661,7 +658,39 @@
       return { lines, itemsGross, lineDiscountTotal, itemsAfterLine, billDiscount, billLabel,
                discountTotal: lineDiscountTotal + billDiscount, rawTotal, total: roundMoney(rawTotal) };
     }
+    // ===== CHƯƠNG TRÌNH TẶNG MÓN (BOD cài trong POS: Khuyến mãi → Chương trình tặng món) =====
+    // Chưa cài gì thì dùng chương trình mặc định cũ: đơn từ 200K tặng Trà tắc / Sương sáo.
+    const GIFT_LEGACY = [{ id: 'legacy200', name: 'Quà tặng đơn từ 200K', minOrder: 200000, basis: 'gross', mode: 'choose', qty: 1, pos: true, app: true, active: true, branch: 'ALL', startDate: '', endDate: '', choices: [{ id: '9998', name: 'Trà tắc tươi', type: 'drink' }, { id: '9998', name: 'Trà sương sáo', type: 'drink' }] }];
+    let giftPickApp = {};
+    const giftArr = x => Array.isArray(x) ? x.filter(Boolean) : (x && typeof x === 'object' ? Object.keys(x).sort().map(k => x[k]).filter(Boolean) : []);
+    function giftProgramsAll() {
+      if (!promoSettings.giftsConfigured) return GIFT_LEGACY.map(g => Object.assign({}, g, { choices: g.choices.slice() }));
+      const m = promoSettings.gifts || {};
+      return Object.keys(m).map(k => Object.assign({}, m[k], { id: k, choices: giftArr(m[k].choices).filter(c => c && c.name) }));
+    }
+    function isGiftRunning(g) {
+      if (!g || g.active === false || g.app === false || !g.choices || !g.choices.length) return false;
+      const t = todayStr();
+      if (g.startDate && t < g.startDate) return false;
+      if (g.endDate && t > g.endDate) return false;
+      if (g.branch && g.branch !== 'ALL' && g.branch !== selectedBranch) return false;
+      return true;
+    }
+    const giftBasisVal = (g, T) => g.basis === 'net' ? T.itemsAfterLine : T.itemsGross;
+    const giftShort = g => (g.mode === 'all' ? g.choices.map(c => c.name).join(' + ') : '1 ' + (g.choices.length > 1 ? g.choices.map(c => c.name).join(' / ') : g.choices[0].name));
+    function giftEligibleList(T) { return giftProgramsAll().filter(isGiftRunning).filter(g => giftBasisVal(g, T) > 0 && giftBasisVal(g, T) >= (Number(g.minOrder) || 0)).map(g => ({ g })); }
+    function renderGiftChoices(T) {
+      const box = document.getElementById('free-drink-box'), cont = document.getElementById('gift-choices'); if (!box || !cont) return;
+      const el = giftEligibleList(T);
+      cont.innerHTML = el.map(e => { const g = e.g;
+        if (g.mode === 'all') return '<div style="margin-top:3px;"><b>' + esc(g.name) + ':</b> tặng ' + g.choices.map(c => esc(c.name)).join(' + ') + ' (0đ)</div>';
+        const cur = Math.min(Math.max(0, giftPickApp[g.id] || 0), g.choices.length - 1);
+        return '<div style="margin-top:3px;"><b>' + esc(g.name) + ':</b> chọn 1 <select data-gift="' + esc(g.id) + '" onchange="giftPickApp[this.dataset.gift]=Number(this.value)" style="padding:4px; font-size:11px;">' + g.choices.map((c, i) => '<option value="' + i + '"' + (cur === i ? ' selected' : '') + '>' + esc(c.name) + ' (0đ)</option>').join('') + '</select></div>'; }).join('');
+      box.style.display = el.length ? 'block' : 'none';
+    }
     function renderDeals() {
+      const gb = document.getElementById('deal-gift');
+      if (gb) gb.innerHTML = giftProgramsAll().filter(isGiftRunning).map(g => '<div class="deal">🎁 <span>' + (Number(g.minOrder) ? 'Đơn từ <b>' + fmt(g.minOrder) + 'đ</b>' : '<b>Mọi đơn</b>') + '<br>tặng <b>' + esc(giftShort(g)) + '</b></span></div>').join('');
       const box = document.getElementById('deal-dynamic');
       if (!box) return;
       box.innerHTML = promoCache.filter(p => isPromoRunning(p) && (p.scope !== 'bill' || p.auto)).map(p => {
@@ -833,7 +862,7 @@
       }, err => console.warn('Không đọc được promotions:', err.message));
       db.ref('promoSettings').on('value', snap => {
         const v = snap.val() || {};
-        promoSettings = { roundTo: v.roundTo != null ? Number(v.roundTo) : 1000 };
+        promoSettings = { roundTo: v.roundTo != null ? Number(v.roundTo) : 1000, gifts: v.gifts || {}, giftsConfigured: !!v.giftsConfigured };
         onPromoChanged();
       }, err => console.warn('Không đọc được promoSettings:', err.message));
     }
@@ -984,8 +1013,10 @@
         .filter(p => p.scope === 'bill' && p.auto && isPromoRunning(p) && (Number(p.minOrder) || 0) > T.itemsAfterLine)
         .sort((a, b) => a.minOrder - b.minOrder)[0];
       if (next) rows.push('Mua thêm ' + fmt(next.minOrder - T.itemsAfterLine) + 'đ để được ' + esc(next.name) + ' (-' + promoValueText(next) + ')');
-      if (T.itemsGross >= 200000) rows.push('🎁 Được tặng 1 ly Trà tắc/Sương sáo');
-      else rows.push('Mua thêm ' + fmt(200000 - T.itemsGross) + 'đ để nhận QUÀ TẶNG!');
+      { const gp = giftProgramsAll().filter(isGiftRunning);
+        gp.forEach(g => { if (giftBasisVal(g, T) > 0 && giftBasisVal(g, T) >= (Number(g.minOrder) || 0)) rows.push('🎁 Được tặng ' + esc(giftShort(g))); });
+        const ng = gp.filter(g => giftBasisVal(g, T) < (Number(g.minOrder) || 0)).sort((a, b) => a.minOrder - b.minOrder)[0];
+        if (ng) rows.push('Mua thêm ' + fmt(ng.minOrder - giftBasisVal(ng, T)) + 'đ để nhận QUÀ TẶNG (' + esc(giftShort(ng)) + ')!'); }
       progressText.innerHTML = rows.join('<br>');
     }
 
@@ -1101,7 +1132,7 @@
     function calculateFinalTotal() {
       const T = computeTotals();
       calculatedFinalTotal = T.total;
-      document.getElementById('free-drink-box').style.display = T.itemsGross >= 200000 ? 'block' : 'none';
+      renderGiftChoices(T);
 
       const row = (label, val) => `<div class="bill-row" style="color:var(--primary-dark);"><span>${label}</span><span>${val}</span></div>`;
       let h = `<div class="bill-row"><span>Tổng tiền món:</span><span>${fmt(T.itemsGross)}đ</span></div>`;
@@ -1173,10 +1204,11 @@
       else if (selectedShippingMethod === 'shop') deliveryType = 'shop_ship';
 
       const T = computeTotals();
-      let gifts = [];
-      if (T.itemsGross >= 200000 && document.getElementById('free-drink-select')) {
-        gifts.push("Quà 200k: " + document.getElementById('free-drink-select').value);
-      }
+      let gifts = [], giftItems = [];
+      giftEligibleList(T).forEach(e => {
+        const g = e.g, picks = g.mode === 'all' ? g.choices : [g.choices[Math.min(Math.max(0, giftPickApp[g.id] || 0), g.choices.length - 1)]];
+        picks.forEach(c => { gifts.push(g.name + ': ' + c.name); giftItems.push({ programId: clean(g.id, 40), programName: clean(g.name, 80), id: clean(c.id || '9998', 60), name: clean(c.name, 100), qty: Math.min(5, Math.max(1, Number(g.qty) || 1)), min: Number(g.minOrder) || 0 }); });
+      });
 
       const orderData = {
         name: name,
@@ -1186,6 +1218,7 @@
         items: cart.map((it, i) => ({ id: clean(it.id, 60), name: clean(it.name, 120), price: Number(it.price) || 0, type: String(it.type || 'food').replace(/[^A-Za-z_]/g, '').slice(0, 20) || 'food', qty: it.qty, notes: (it.notes || []).map(n => clean(n, 60)).slice(0, 20),
           lineDiscount: T.lines[i].lineDiscount || 0, promoName: clean(T.lines[i].promoName || '', 150) })),
         gifts: gifts.map(g => clean(g, 120)),
+        giftItems: giftItems,
         total: T.total,
         itemsGross: T.itemsGross,
         lineDiscountTotal: T.lineDiscountTotal,
