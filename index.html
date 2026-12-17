@@ -1204,10 +1204,11 @@
       else if (selectedShippingMethod === 'shop') deliveryType = 'shop_ship';
 
       const T = computeTotals();
-      let gifts = [], giftItems = [];
+      let gifts = [];
       giftEligibleList(T).forEach(e => {
         const g = e.g, picks = g.mode === 'all' ? g.choices : [g.choices[Math.min(Math.max(0, giftPickApp[g.id] || 0), g.choices.length - 1)]];
-        picks.forEach(c => { gifts.push(g.name + ': ' + c.name); giftItems.push({ programId: clean(g.id, 40), programName: clean(g.name, 80), id: clean(c.id || '9998', 60), name: clean(c.name, 100), qty: Math.min(5, Math.max(1, Number(g.qty) || 1)), min: Number(g.minOrder) || 0 }); });
+        // Quy tắc Firebase chỉ nhận trường `gifts` dạng chữ: "Tên chương trình: Tên món [xN]" (POS tự ghép lại theo chương trình đang cài)
+        picks.forEach(c => { const q = Math.min(5, Math.max(1, Number(g.qty) || 1)); gifts.push(g.name + ': ' + c.name + (q > 1 ? ' x' + q : '')); });
       });
 
       const orderData = {
@@ -1218,7 +1219,6 @@
         items: cart.map((it, i) => ({ id: clean(it.id, 60), name: clean(it.name, 120), price: Number(it.price) || 0, type: String(it.type || 'food').replace(/[^A-Za-z_]/g, '').slice(0, 20) || 'food', qty: it.qty, notes: (it.notes || []).map(n => clean(n, 60)).slice(0, 20),
           lineDiscount: T.lines[i].lineDiscount || 0, promoName: clean(T.lines[i].promoName || '', 150) })),
         gifts: gifts.map(g => clean(g, 120)),
-        giftItems: giftItems,
         total: T.total,
         itemsGross: T.itemsGross,
         lineDiscountTotal: T.lineDiscountTotal,
@@ -1243,7 +1243,10 @@
           updateCartBar(); 
           closeCheckoutModal();
         } catch(e) {
-          alert(/PERMISSION_DENIED/i.test((e && (e.code || e.message)) || '') ? '⛔ Chưa gửi được đơn. Có thể quán vừa đóng cửa / hết giờ nhận đơn, hoặc đơn có thông tin chưa hợp lệ. Khách iu kiểm tra giờ mở cửa rồi thử lại nha!' : 'Lỗi gửi đơn hàng: ' + e.message);
+          const denied = /PERMISSION_DENIED/i.test((e && (e.code || e.message)) || '');
+          console.error('Gửi đơn lỗi:', e);
+          if (denied && isShopOpenNow()) alert('⚠️ Hệ thống đang từ chối đơn của khách (KHÔNG phải do quán đóng cửa). Khách iu chụp màn hình này gửi quán giúp mình nha để quán kiểm tra ngay!');
+          else alert(denied ? '⛔ Chưa gửi được đơn. Có thể quán vừa đóng cửa / hết giờ nhận đơn, hoặc đơn có thông tin chưa hợp lệ. Khách iu kiểm tra giờ mở cửa rồi thử lại nha!' : 'Lỗi gửi đơn hàng: ' + e.message);
         }
       }
     }
